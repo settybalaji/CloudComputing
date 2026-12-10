@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuickTask – Cloud Architecture Demo</title>
+<style>
+  :root { --bg:#f6f7fb; --card:#fff; --text:#1d2433; --muted:#667085; --accent:#4f46e5; --line:#e4e7ec; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#10131a; --card:#181c26; --text:#e8eaf0; --muted:#9aa3b5; --accent:#818cf8; --line:#2a3040; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 16px; }
+  h1 { margin:0 0 4px; } p.sub { color:var(--muted); margin:0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:16px; }
+  input, button { font:inherit; padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
+  button { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--muted); border:1px solid var(--line); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; } .row input { flex:1; min-width:120px; }
+  ul { list-style:none; padding:0; margin:12px 0 0; }
+  li { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--line); }
+  li span { flex:1; } li.done span { text-decoration:line-through; color:var(--muted); }
+  small { color:var(--muted); }
+  .status { font-size:13px; color:var(--muted); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#22c55e; margin-right:6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>QuickTask</h1>
+  <p class="sub">Local demo of the cloud architecture · <span class="status"><span class="dot"></span><span id="health">checking…</span></span></p>
+
+  <div class="card" id="login">
+    <h3>Sign in (Cognito stand-in)</h3>
+    <div class="row">
+      <input id="u" placeholder="username" value="alice">
+      <input id="p" type="password" placeholder="password" value="alice123">
+      <button onclick="login()">Sign in</button>
+    </div>
+    <small>Try alice / alice123, bob / bob123, or admin / admin123 (admin sees all tasks).</small>
+  </div>
+
+  <div class="card" id="app" hidden>
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <h3 style="margin:0">Tasks for <span id="who"></span></h3>
+      <button class="ghost" onclick="logout()">Sign out</button>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <input id="title" placeholder="New task…" onkeydown="if(event.key==='Enter')add()">
+      <button onclick="add()">Add</button>
+    </div>
+    <ul id="list"></ul>
+  </div>
+</main>
+<script>
+let token = null, role = null;
+const $ = (id) => document.getElementById(id);
+const api = (path, opts = {}) => fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token } });
+
+fetch('/health').then(r => r.json()).then(d => $('health').textContent = 'API healthy').catch(() => $('health').textContent = 'API offline');
+
+async function login() {
+  const r = await fetch('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: $('u').value, password: $('p').value }) });
+  if (!r.ok) return alert('Invalid credentials');
+  const d = await r.json(); token = d.token; role = d.role;
+  $('who').textContent = $('u').value + ' (' + role + ')';
+  $('login').hidden = true; $('app').hidden = false; refresh();
+}
+function logout() { token = null; $('login').hidden = false; $('app').hidden = true; }
+async function refresh() {
+  const tasks = await (await api('/api/tasks')).json();
+  $('list').innerHTML = '';
+  tasks.forEach(t => {
+    const li = document.createElement('li'); if (t.done) li.className = 'done';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = t.done;
+    cb.onchange = async () => { await api('/api/tasks/' + t.id, { method: 'PATCH' }); refresh(); };
+    const sp = document.createElement('span'); sp.textContent = t.title + (role === 'admin' ? '  · ' + t.owner : '');
+    const del = document.createElement('button'); del.className = 'ghost'; del.textContent = '✕';
+    del.onclick = async () => { await api('/api/tasks/' + t.id, { method: 'DELETE' }); refresh(); };
+    li.append(cb, sp, del); $('list').append(li);
+  });
+}
+async function add() {
+  const title = $('title').value.trim(); if (!title) return;
+  await api('/api/tasks', { method: 'POST', body: JSON.stringify({ title }) });
+  $('title').value = ''; refresh();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+services:
+  api:
+    build: .
+    ports: ["3000:3000"]
+    environment:
+      TOKEN_SECRET: change-me-locally
+      DATA_DIR: /tmp/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 15s

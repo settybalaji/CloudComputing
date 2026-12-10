@@ -1,0 +1,140 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloud Architecture Outline – QuickTask API</title>
+<style>
+:root{--bg:#fff;--text:#1d2433;--muted:#667085;--line:#e4e7ec;--code:#f3f4f8}
+@media(prefers-color-scheme:dark){:root{--bg:#10131a;--text:#e8eaf0;--muted:#9aa3b5;--line:#2a3040;--code:#1b2030}}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 -apple-system,system-ui,sans-serif}
+main{max-width:880px;margin:0 auto;padding:32px 16px}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto;margin:12px 0}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+pre{background:var(--code);padding:14px;border-radius:8px;overflow-x:auto} code{background:var(--code);padding:1px 5px;border-radius:4px} pre code{padding:0}
+h2{border-bottom:1px solid var(--line);padding-bottom:6px;margin-top:36px}
+.diagram{border:1px solid var(--line);border-radius:12px;padding:12px;margin:20px 0;background:#fff}
+</style></head><body><main>
+<div class="diagram"><svg viewBox="0 0 760 430" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;font-family:system-ui,sans-serif;font-size:13px">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#667085"/></marker></defs>
+<rect x="8" y="150" width="744" height="270" rx="12" fill="none" stroke="#94a3b8" stroke-dasharray="6 4"/><text x="20" y="170" fill="#64748b">VPC 10.0.0.0/16 (2 Availability Zones)</text>
+<rect x="150" y="185" width="140" height="70" rx="8" fill="#e0e7ff" stroke="#6366f1"/><text x="220" y="210" text-anchor="middle" fill="#1d2433">Public subnets</text><text x="220" y="230" text-anchor="middle" fill="#1d2433">ALB + NAT</text>
+<rect x="330" y="185" width="170" height="70" rx="8" fill="#dcfce7" stroke="#22c55e"/><text x="415" y="210" text-anchor="middle" fill="#1d2433">Private app subnets</text><text x="415" y="230" text-anchor="middle" fill="#1d2433">ECS Fargate (ARM64)</text>
+<rect x="540" y="185" width="190" height="70" rx="8" fill="#fef3c7" stroke="#f59e0b"/><text x="635" y="210" text-anchor="middle" fill="#1d2433">Private data subnets</text><text x="635" y="230" text-anchor="middle" fill="#1d2433">RDS PostgreSQL (Multi-AZ)</text>
+<rect x="20" y="20" width="90" height="46" rx="8" fill="#f1f5f9" stroke="#94a3b8"/><text x="65" y="48" text-anchor="middle" fill="#1d2433">Users</text>
+<rect x="150" y="20" width="110" height="46" rx="8" fill="#f1f5f9" stroke="#94a3b8"/><text x="205" y="48" text-anchor="middle" fill="#1d2433">Route 53</text>
+<rect x="300" y="20" width="160" height="46" rx="8" fill="#e0e7ff" stroke="#6366f1"/><text x="380" y="40" text-anchor="middle" fill="#1d2433">CloudFront + WAF</text><text x="380" y="57" text-anchor="middle" fill="#1d2433">TLS (ACM)</text>
+<rect x="520" y="20" width="110" height="46" rx="8" fill="#fef3c7" stroke="#f59e0b"/><text x="575" y="48" text-anchor="middle" fill="#1d2433">S3 frontend</text>
+<rect x="150" y="90" width="150" height="46" rx="8" fill="#fce7f3" stroke="#ec4899"/><text x="225" y="118" text-anchor="middle" fill="#1d2433">Cognito (users)</text>
+<rect x="330" y="300" width="170" height="46" rx="8" fill="#fce7f3" stroke="#ec4899"/><text x="415" y="320" text-anchor="middle" fill="#1d2433">IAM task role</text><text x="415" y="337" text-anchor="middle" fill="#1d2433">Secrets Manager / KMS</text>
+<rect x="540" y="300" width="190" height="46" rx="8" fill="#fef3c7" stroke="#f59e0b"/><text x="635" y="328" text-anchor="middle" fill="#1d2433">S3 uploads (VPC endpoint)</text>
+<rect x="150" y="300" width="150" height="46" rx="8" fill="#f1f5f9" stroke="#94a3b8"/><text x="225" y="320" text-anchor="middle" fill="#1d2433">CloudWatch</text><text x="225" y="337" text-anchor="middle" fill="#1d2433">logs, metrics, alarms</text>
+<g stroke="#667085" stroke-width="1.6" fill="none" marker-end="url(#a)"><path d="M110 43H150"/><path d="M260 43H300"/><path d="M460 43H520"/><path d="M380 66V120L220 185"/><path d="M290 220H330"/><path d="M500 220H540"/><path d="M415 255V300"/><path d="M500 245L580 300"/><path d="M225 136V150" stroke-dasharray="4 3"/><path d="M415 255L260 300" stroke-dasharray="4 3"/></g>
+</svg></div>
+<div id="doc">Loading… (needs internet for the markdown renderer)</div>
+</main>
+<script id="md" type="text/plain"># Cloud Architecture Outline: QuickTask API
+
+**Workload:** a small web app + REST API (task manager) used by a few thousand users.
+**Cloud:** AWS (generic equivalents for Azure/GCP are listed in section 7).
+**Goals:** secure by default, highly available, cheap at low traffic, easy to scale.
+
+## 1. Architecture at a Glance
+
+```
+Users → Route 53 (DNS) → CloudFront (CDN) + WAF
+                              ├── /static/*  → S3 (frontend bucket)
+                              └── /api/*     → Application Load Balancer (public subnets)
+                                                    └── ECS Fargate tasks (private subnets, 2+ AZs)
+                                                          ├── RDS PostgreSQL (data subnets, Multi-AZ)
+                                                          ├── S3 (user uploads, via VPC endpoint)
+                                                          └── Secrets Manager / SSM Parameter Store
+Identity: Cognito (end users) + IAM roles (services)
+Observability: CloudWatch Logs, Metrics, Alarms, X-Ray
+```
+
+## 2. Compute
+
+| Concern | Choice | Why |
+|---|---|---|
+| API runtime | **ECS on Fargate** (containers, ARM64/Graviton) | No servers to patch; cheaper ARM; same CPU architecture as an Apple M1 build |
+| Scaling | Service Auto Scaling on CPU 60% and ALB requests per target | Scale out in minutes, scale in when idle |
+| Min / max tasks | 2 / 10 | 2 tasks across 2 AZs = no single point of failure |
+| Deploys | Rolling deployment behind ALB health checks (`/health`) | Zero downtime |
+| Image registry | Amazon ECR with scan-on-push | Vulnerability scanning |
+| Background jobs (optional) | SQS queue + a second Fargate service | Decouples slow work from requests |
+
+## 3. Storage
+
+| Data | Service | Notes |
+|---|---|---|
+| Relational data (users, tasks) | **RDS PostgreSQL**, Multi-AZ | Automated backups (7 to 14 days), encryption at rest with KMS |
+| Static frontend | **S3** + CloudFront | Origin access control, bucket is never public |
+| User uploads | **S3** (separate bucket) | Versioning on, lifecycle to Infrequent Access after 30 days |
+| Cache (optional) | ElastiCache Redis | Sessions, hot reads, rate limiting |
+| Secrets | Secrets Manager | DB credentials rotated automatically |
+
+## 4. Networking
+
+- **VPC** `10.0.0.0/16` across **2 Availability Zones**.
+- **Public subnets:** ALB and NAT gateway only.
+- **Private app subnets:** Fargate tasks. No public IPs.
+- **Private data subnets:** RDS / Redis. No route to the internet.
+- **Security groups (least privilege, chained):**
+  - ALB SG: inbound 443 from CloudFront prefix list
+  - App SG: inbound 3000 from ALB SG only
+  - DB SG: inbound 5432 from App SG only
+- **VPC endpoints** for S3, ECR, CloudWatch, and Secrets Manager keep traffic off the public internet and cut NAT cost.
+- **Edge:** CloudFront terminates TLS (ACM certificate), AWS WAF adds rate limiting and OWASP managed rules, Route 53 handles DNS.
+
+## 5. Identity and Access
+
+| Layer | Mechanism |
+|---|---|
+| End users | **Amazon Cognito** user pool (sign-up, login, MFA, JWT tokens). The API validates the JWT and checks roles (`user`, `admin`). |
+| Services | **IAM task role** per service with only the permissions it needs (e.g. read one S3 prefix, read one secret). No access keys in code. |
+| Humans / operators | IAM Identity Center (SSO) with MFA, read-only by default, break-glass admin role |
+| Pipeline | CI/CD assumes a deploy role through OIDC (no long-lived keys) |
+| Data protection | KMS keys for RDS, S3, and Secrets; TLS 1.2+ everywhere |
+
+## 6. Reliability, Security, Cost
+
+- **Availability:** multi-AZ ALB, tasks, and database. Target 99.9%.
+- **Backups / DR:** RDS automated backups + PITR; S3 versioning; RPO ≤ 5 min, RTO ≤ 1 hour.
+- **Monitoring:** CloudWatch dashboards, alarms on 5xx rate, p95 latency, CPU, DB connections, and storage; alerts go to SNS.
+- **Security:** WAF, private subnets, least-privilege IAM, encrypted data, GuardDuty and CloudTrail enabled.
+- **Cost levers:** Fargate Spot for non-critical jobs, ARM64, right-sized RDS, S3 lifecycle rules, VPC endpoints. At low traffic the bill is dominated by RDS, ALB, and NAT.
+
+## 7. Cloud Service Equivalents
+
+| Concept | AWS | Azure | GCP |
+|---|---|---|---|
+| Containers | ECS Fargate | Container Apps | Cloud Run |
+| Load balancer | ALB | Application Gateway | Cloud Load Balancing |
+| CDN / WAF | CloudFront / WAF | Front Door | Cloud CDN / Armor |
+| SQL database | RDS PostgreSQL | Azure DB for PostgreSQL | Cloud SQL |
+| Object storage | S3 | Blob Storage | Cloud Storage |
+| User identity | Cognito | Entra External ID | Identity Platform |
+| Service identity | IAM roles | Managed Identity | Service Accounts |
+| Secrets | Secrets Manager | Key Vault | Secret Manager |
+
+## 8. Request Flow
+
+1. User opens `app.example.com`; Route 53 resolves to CloudFront.
+2. WAF filters the request; CloudFront serves static files from S3 or forwards `/api/*` to the ALB.
+3. The user signs in with Cognito and receives a JWT.
+4. The ALB sends the API call to a healthy Fargate task in a private subnet.
+5. The task validates the JWT, reads DB credentials via its IAM role, and queries RDS.
+6. Logs and metrics flow to CloudWatch; alarms notify the team if anything degrades.
+
+## 9. Local Demo Mapping (the project in this zip)
+
+| Cloud component | Local stand-in |
+|---|---|
+| Fargate API container | `app/server.js` (Express) / Docker |
+| Cognito + JWT | signed bearer tokens (`/auth/login`) with roles |
+| RDS / S3 | JSON file in `app/data/` |
+| WAF rate limiting | in-memory rate limiter |
+| ALB health check | `GET /health` |
+| CloudWatch logs | structured JSON logs in the terminal |
+| IAM least privilege | role checks (`admin` sees all tasks, `user` sees own) |
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script>try{document.getElementById('doc').innerHTML=marked.parse(document.getElementById('md').textContent)}catch(e){document.getElementById('doc').innerHTML='<pre>'+document.getElementById('md').textContent.replace(/</g,'&lt;')+'</pre>'}</script>
+</body></html>

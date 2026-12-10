@@ -1,0 +1,6 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    { "name": "Run QuickTask API", "type": "node", "request": "launch", "program": "${workspaceFolder}/app/server.js", "cwd": "${workspaceFolder}/app" }
+  ]
+}
